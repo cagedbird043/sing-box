@@ -54,6 +54,7 @@ import (
 	"github.com/sagernet/tailscale/wgengine"
 	"github.com/sagernet/tailscale/wgengine/router"
 	"github.com/sagernet/tailscale/wgengine/wgcfg"
+	wgTun "github.com/sagernet/wireguard-go/tun"
 
 	mDNS "github.com/miekg/dns"
 )
@@ -309,12 +310,11 @@ func (t *Endpoint) start(scope *adapter.Scope) error {
 		if err != nil {
 			return err
 		}
-		scope.Add(systemTun.Close)
-		err = systemTun.Start()
+		wgTunDevice, err := newScopedTunDeviceAdapter(scope, systemTun, int(mtu), t.logger)
 		if err != nil {
 			return err
 		}
-		wgTunDevice, err := newTunDeviceAdapter(systemTun, int(mtu), t.logger)
+		err = systemTun.Start()
 		if err != nil {
 			return err
 		}
@@ -330,6 +330,16 @@ func (t *Endpoint) start(scope *adapter.Scope) error {
 		t.server.Tun = wgTunDevice
 	}
 	return nil
+}
+
+func newScopedTunDeviceAdapter(scope *adapter.Scope, systemTun tun.Tun, mtu int, logger logger.ContextLogger) (wgTun.Device, error) {
+	device, err := newTunDeviceAdapter(systemTun, mtu, logger)
+	if err != nil {
+		return nil, E.Errors(err, systemTun.Close())
+	}
+	// tsnet also closes the device. Route scope cleanup through the same Close.
+	scope.Add(device.Close)
+	return device, nil
 }
 
 func (t *Endpoint) startServer() error {
