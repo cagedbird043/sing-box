@@ -53,16 +53,7 @@ func newSystemBinding(ctx context.Context, logger logger.ContextLogger) (systemB
 				}
 			}), nil
 		})
-		binding.defaultRoute = func() (netmon.DefaultRouteDetails, error) {
-			defaultInterface := network.InterfaceMonitor().DefaultInterface()
-			if defaultInterface == nil {
-				return netmon.DefaultRouteDetails{}, nil
-			}
-			return netmon.DefaultRouteDetails{
-				InterfaceName:  defaultInterface.Name,
-				InterfaceIndex: defaultInterface.Index,
-			}, nil
-		}
+		binding.defaultRoute = interfaceMonitorDefaultRoute(network)
 	}
 	if network.AutoRedirectOutputMark() != 0 {
 		binding.control = network.AutoRedirectOutputMarkFunc()
@@ -90,6 +81,11 @@ func newSystemBinding(ctx context.Context, logger logger.ContextLogger) (systemB
 		return binding, nil
 	}
 	binding.control = bindFunc
+	// bindFunc fails with ErrNoRoute until the interface monitor has a default
+	// interface. tailscale's own route lookup can see the new link first; its
+	// rebind then fails, and the later InterfaceUpdated poll finds no change.
+	// Reading the same monitor keeps the rebind waiting for a bindable state.
+	binding.defaultRoute = interfaceMonitorDefaultRoute(network)
 	binding.listenPacket = func(listenContext context.Context, networkName string, address string) (nettype.PacketConn, error) {
 		listenConfig := net.ListenConfig{
 			Control: control.Append(bindFunc, control.DisableUDPNetReset()),
@@ -119,4 +115,17 @@ func newSystemBinding(ctx context.Context, logger logger.ContextLogger) (systemB
 
 func (b systemBinding) hooks(dialer N.Dialer) netmon.Hooks {
 	return netmon.Hooks{Dialer: dialer, Control: b.control, ListenPacket: b.listenPacket, DefaultRoute: b.defaultRoute}
+}
+
+func interfaceMonitorDefaultRoute(network adapter.NetworkManager) func() (netmon.DefaultRouteDetails, error) {
+	return func() (netmon.DefaultRouteDetails, error) {
+		defaultInterface := network.InterfaceMonitor().DefaultInterface()
+		if defaultInterface == nil {
+			return netmon.DefaultRouteDetails{}, nil
+		}
+		return netmon.DefaultRouteDetails{
+			InterfaceName:  defaultInterface.Name,
+			InterfaceIndex: defaultInterface.Index,
+		}, nil
+	}
 }
